@@ -1,52 +1,27 @@
 import { Router } from "express";
-import { readFile } from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_PATH = path.join(__dirname, "..", "data", "products.json");
+import { listProducts, getProductById } from "../lib/dataStore.js";
 
 const router = Router();
-
-async function loadProducts() {
-  const raw = await readFile(DATA_PATH, "utf-8");
-  return JSON.parse(raw);
-}
 
 // GET /api/products?category=Phones&q=nova
 router.get("/", async (req, res) => {
   try {
     const { category, q } = req.query;
-    let products = await loadProducts();
-
-    if (category) {
-      products = products.filter(
-        (p) => p.category.toLowerCase() === String(category).toLowerCase()
-      );
-    }
-    if (q) {
-      const term = String(q).toLowerCase();
-      products = products.filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.brand.toLowerCase().includes(term)
-      );
-    }
+    const products = await listProducts({ category, q });
     res.json({ count: products.length, products });
   } catch (err) {
-    res.status(500).json({ error: "Could not load products" });
+    res.status(500).json({ error: err.message || "Could not load products" });
   }
 });
 
 // GET /api/products/:id
 router.get("/:id", async (req, res) => {
   try {
-    const products = await loadProducts();
-    const product = products.find((p) => p.id === req.params.id);
+    const product = await getProductById(req.params.id);
     if (!product) return res.status(404).json({ error: "Product not found" });
     res.json({ product });
   } catch (err) {
-    res.status(500).json({ error: "Could not load product" });
+    res.status(500).json({ error: err.message || "Could not load product" });
   }
 });
 

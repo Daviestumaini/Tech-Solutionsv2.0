@@ -1,22 +1,7 @@
 import { Router } from "express";
-import { randomUUID } from "crypto";
-import { readFile, writeFile } from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ORDERS_PATH = path.join(__dirname, "..", "data", "orders.json");
+import { createOrder, getOrderById } from "../lib/dataStore.js";
 
 const router = Router();
-
-async function loadOrders() {
-  const raw = await readFile(ORDERS_PATH, "utf-8");
-  return JSON.parse(raw);
-}
-
-async function saveOrders(orders) {
-  await writeFile(ORDERS_PATH, JSON.stringify(orders, null, 2));
-}
 
 function isValidKenyanPhone(phone) {
   return /^(?:\+254|0)7\d{8}$/.test(phone) || /^(?:\+254|0)1\d{8}$/.test(phone);
@@ -37,37 +22,13 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ error: "Enter a valid Kenyan phone number, e.g. 0712345678" });
     }
 
-    const productsRaw = await readFile(
-      path.join(__dirname, "..", "data", "products.json"),
-      "utf-8"
-    );
-    const products = JSON.parse(productsRaw);
-
-    let total = 0;
-    const lineItems = items.map((item) => {
-      const product = products.find((p) => p.id === item.id);
-      if (!product) throw new Error(`Unknown product: ${item.id}`);
-      const qty = Math.max(1, Number(item.qty) || 1);
-      total += product.price * qty;
-      return { id: product.id, name: product.name, price: product.price, qty };
-    });
-
-    const order = {
-      id: randomUUID(),
-      status: "pending_payment",
-      paymentMethod: paymentMethod || "mpesa",
-      customer,
-      items: lineItems,
-      total,
-      createdAt: new Date().toISOString(),
-    };
-
-    const orders = await loadOrders();
-    orders.push(order);
-    await saveOrders(orders);
+    const order = await createOrder({ items, customer, paymentMethod });
 
     // NOTE: this simulates an STK push acknowledgement.
-    // Swap this block for a real Pesapal / DPO / Daraja API call when ready.
+    // Swap this block for a real Pesapal / DPO / Daraja API call when ready,
+    // and persist the resulting tracking ID onto the order
+    // (pesapal_order_tracking_id / payment_reference columns are already
+    // in the Supabase schema for this).
     res.status(201).json({
       order,
       payment: {
@@ -82,10 +43,13 @@ router.post("/", async (req, res) => {
 
 // GET /api/orders/:id
 router.get("/:id", async (req, res) => {
-  const orders = await loadOrders();
-  const order = orders.find((o) => o.id === req.params.id);
-  if (!order) return res.status(404).json({ error: "Order not found" });
-  res.json({ order });
+  try {
+    const order = await getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ error: "Order not found" });
+    res.json({ order });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "Could not load order" });
+  }
 });
 
 export default router;
